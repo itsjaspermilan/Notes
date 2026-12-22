@@ -7,6 +7,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -22,10 +35,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -69,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -79,9 +92,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(navigationBarStyle = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
         window.isNavigationBarContrastEnforced = false
-        val store = NoteStore(this)
-        setContent { NotesTheme { NotesApp(store) } }
+        val store = NoteStore.get(this)
+        pendingOpen = intent.getStringExtra(NoteNotifier.EXTRA_NOTE_ID)
+        setContent { NotesTheme { NotesApp(store, pendingOpen, onConsumed = { pendingOpen = null }) } }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingOpen = intent.getStringExtra(NoteNotifier.EXTRA_NOTE_ID)
+    }
+
+    private var pendingOpen by mutableStateOf<String?>(null)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -98,8 +120,22 @@ fun NotesTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun NotesApp(store: NoteStore) {
+fun NotesApp(store: NoteStore, pendingOpen: String? = null, onConsumed: () -> Unit = {}) {
     var openId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingOpen) {
+        if (pendingOpen != null && store.get(pendingOpen) != null) openId = pendingOpen
+        if (pendingOpen != null) onConsumed()
+    }
+    val context = LocalContext.current
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    fun toggleFlag(id: String) {
+        if (Build.VERSION.SDK_INT >= 33 && store.get(id)?.flagged != true &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        store.toggleFlag(id)
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -113,22 +149,23 @@ fun NotesApp(store: NoteStore) {
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         val id = openId
-        if (id == null) NoteList(store, snackbar, onOpen = { openId = it }, onDelete = ::delete)
-        else Editor(store, id, onClose = { openId = null }, onDelete = { delete(it); openId = null })
+        if (id == null) NoteList(store, snackbar, onOpen = { openId = it }, onFlag = ::toggleFlag)
+        else Editor(store, id, onClose = { openId = null }, onFlag = ::toggleFlag, onDelete = { delete(it); openId = null })
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> Unit, onDelete: (Note) -> Unit) {
+fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> Unit, onFlag: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     val q = query.trim()
     val shown = store.notes
         .filter { q.isEmpty() || it.title.contains(q, true) || it.body.contains(q, true) }
         .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.edited })
-    val pinned = shown.filter { it.pinned }
-    val others = shown.filter { !it.pinned }
+    val flagged = shown.filter { it.flagged }
+    val pinned = shown.filter { it.pinned && !it.flagged }
+    val others = shown.filter { !it.pinned && !it.flagged }
     BackHandler(searching) { searching = false; query = "" }
 
     Scaffold(
@@ -148,7 +185,7 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
                         placeholder = { Text("Search notes") },
                         shape = MaterialTheme.shapes.extraLarge,
                         colors = TextFieldDefaults.colors(focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true, imeAction = ImeAction.Search),
                     )
                     IconButton({ searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search") }
                 } else {
@@ -161,15 +198,17 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
                     Text(if (q.isEmpty()) "No notes yet" else "No matching notes", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium)
                 }
             } else {
-                LazyVerticalStaggeredGrid(
-                    StaggeredGridCells.Fixed(2), Modifier.fillMaxSize(),
+                LazyColumn(
+                    Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
-                    verticalItemSpacing = 8.dp, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (pinned.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) { SectionLabel("Pinned") }
-                    items(pinned, key = { it.id }) { NoteCard(it, store, onOpen, onDelete) }
-                    if (pinned.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) { SectionLabel("Others") }
-                    items(others, key = { it.id }) { NoteCard(it, store, onOpen, onDelete) }
+                    listOf("Flagged" to flagged, "Starred" to pinned, "Others" to others).filter { it.second.isNotEmpty() }.let { groups ->
+                        groups.forEach { (label, notes) ->
+                            if (groups.size > 1) item(key = "label-$label") { SectionLabel(label) }
+                            items(notes, key = { it.id }) { NoteRow(it, store, onOpen, onFlag) }
+                        }
+                    }
                 }
             }
         }
@@ -182,27 +221,35 @@ private fun SectionLabel(text: String) =
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NoteCard(note: Note, store: NoteStore, onOpen: (String) -> Unit, onDelete: (Note) -> Unit) {
+private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFlag: (String) -> Unit) {
+    val off = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
     Card(
-        Modifier.fillMaxWidth().combinedClickable(onClick = { onOpen(note.id) }, onLongClick = { onDelete(note) }),
+        Modifier.fillMaxWidth().clickable { onOpen(note.id) },
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.let {
-            if (note.pinned) it.primaryContainer else listOf(it.secondaryContainer, it.tertiaryContainer, it.surfaceContainerHigh)[Math.floorMod(note.id.hashCode(), 3)]
+            if (note.flagged) it.primaryContainer else if (note.pinned) it.secondaryContainer else it.surfaceContainerHigh
         }),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                if (note.title.isNotBlank()) Text(note.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                else Box(Modifier.weight(1f))
-                Icon(
-                    Icons.Default.Star, if (note.pinned) "Unpin" else "Pin",
-                    Modifier.size(24.dp).combinedClickable(onClick = { store.togglePin(note.id) }),
-                    tint = if (note.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    note.title.ifBlank { note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() },
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (note.title.isNotBlank() && note.body.isNotBlank()) Text(
+                    note.body.replace('\n', ' '), Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (note.body.isNotBlank()) Text(
-                note.body, Modifier.padding(top = if (note.title.isNotBlank()) 6.dp else 0.dp),
-                style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis,
+            Icon(
+                Icons.Default.Notifications, if (note.flagged) "Unflag" else "Flag",
+                Modifier.padding(start = 8.dp).size(24.dp).combinedClickable(onClick = { onFlag(note.id) }),
+                tint = if (note.flagged) MaterialTheme.colorScheme.primary else off,
+            )
+            Icon(
+                Icons.Default.Star, if (note.pinned) "Unstar" else "Star",
+                Modifier.padding(start = 12.dp).size(24.dp).combinedClickable(onClick = { store.togglePin(note.id) }),
+                tint = if (note.pinned) MaterialTheme.colorScheme.primary else off,
             )
         }
     }
@@ -210,43 +257,87 @@ private fun NoteCard(note: Note, store: NoteStore, onOpen: (String) -> Unit, onD
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onDelete: (Note) -> Unit) {
+fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -> Unit, onDelete: (Note) -> Unit) {
     val existing = remember { store.get(id) }
-    var title by remember { mutableStateOf(existing?.title ?: "") }
-    var body by remember { mutableStateOf(existing?.body ?: "") }
+    // One field: the first line is the title, everything after it is the body.
+    var value by remember { mutableStateOf(TextFieldValue(existing?.let { if (it.body.isBlank()) it.title else it.title + "\n" + it.body } ?: "")) }
+    val text = value.text
+    val title = text.substringBefore('\n')
+    val body = if ('\n' in text) text.substringAfter('\n') else ""
     val pinned = store.get(id)?.pinned ?: false
-    val bodyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    val titleFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { if (existing == null) titleFocus.requestFocus() }
+    val flagged = store.get(id)?.flagged ?: false
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (existing == null) focus.requestFocus() }
 
     fun save() = store.upsert((store.get(id) ?: Note(id = id)).copy(title = title, body = body))
     // Debounced autosave while typing.
-    LaunchedEffect(title, body) { delay(500); save() }
+    LaunchedEffect(text) { delay(500); save() }
     BackHandler { save(); onClose() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Box(Modifier.weight(1f))
-            IconButton({ save(); store.togglePin(id) }) { Icon(Icons.Default.Star, if (pinned) "Unpin" else "Pin", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }
+            IconButton({ save(); onFlag(id) }) { Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }
+            IconButton({ save(); store.togglePin(id) }) { Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }
             IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete") }
         }
         val clear = TextFieldDefaults.colors(
             focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
             focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
         )
-        TextField(
-            title, { title = it }, Modifier.fillMaxWidth().focusRequester(titleFocus), colors = clear, singleLine = true,
-            placeholder = { Text("Title", style = MaterialTheme.typography.headlineMedium) },
-            textStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onNext = { bodyFocus.requestFocus() }),
-        )
-        TextField(
-            body, { body = it }, Modifier.fillMaxSize().focusRequester(bodyFocus), colors = clear,
-            placeholder = { Text("Note") },
-            textStyle = MaterialTheme.typography.bodyLarge,
-        )
+        val onSurface = MaterialTheme.colorScheme.onSurface
+        val titleStyle = MaterialTheme.typography.headlineMedium.toSpanStyle().copy(fontWeight = FontWeight.Bold)
+        val primary = MaterialTheme.colorScheme.primary
+        val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.5f)) }
+        val currentValue by rememberUpdatedState(value)
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val minHeight = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                BasicTextField(
+                    value, { value = applyListRules(value, it) },
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = minHeight)
+                        .focusRequester(focus)
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .pointerInput(Unit) {
+                            // Tapping a checkbox marker toggles it instead of moving the cursor.
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val l = layout ?: return@awaitEachGesture
+                                val t = currentValue.text
+                                val offset = l.getOffsetForPosition(down.position).coerceIn(0, t.length)
+                                val lineStart = t.lastIndexOf('\n', offset - 1) + 1
+                                if (lineStart == 0 || lineStart >= t.length || (t[lineStart] != CHECK_OFF && t[lineStart] != CHECK_ON)) return@awaitEachGesture
+                                val box = l.getBoundingBox(lineStart)
+                                val row = l.getLineForOffset(lineStart)
+                                // Generous target: the marker plus some space after it, across the full line height.
+                                if (down.position.x > box.right + 28.dp.toPx() || down.position.y < l.getLineTop(row) || down.position.y > l.getLineBottom(row)) return@awaitEachGesture
+                                down.consume()
+                                val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                                up.consume()
+                                toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
+                            }
+                        },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface, lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified),
+                    cursorBrush = SolidColor(primary),
+                    visualTransformation = transformation,
+                    onTextLayout = { layout = it },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
+                    decorationBox = { inner ->
+                        Box {
+                            if (text.isEmpty()) Column {
+                                Text("Title", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = onSurface.copy(alpha = 0.35f))
+                                Text("Type your note here", Modifier.padding(top = 4.dp), color = onSurface.copy(alpha = 0.35f))
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 
