@@ -57,11 +57,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -76,6 +80,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -290,8 +295,8 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     groups.forEach { (label, notes) ->
                             if (groups.size > 1) item(key = "label-$label") { SectionLabel(label, accent = label == "Flagged" || label == "Upcoming") }
@@ -339,7 +344,7 @@ private fun SectionLabel(text: String, accent: Boolean = false) =
         color = if (accent) MaterialTheme.colorScheme.let { if (text == "Upcoming") it.tertiary else it.error } else MaterialTheme.colorScheme.primary,
     )
 
-/** M3 ListItem: headline (title), supporting icon for body text, trailing label for the flag deadline. */
+/** Expressive list row: plain full-width surface with a 4dp accent bar and 16dp leading inset. */
 @Composable
 private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?) {
     ListItem(
@@ -350,25 +355,11 @@ private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?) {
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         },
-        supportingContent = {
-            if (note.body.isNotBlank()) Icon(
-                Icons.Default.Notes, "Has more text",
-                Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        trailingContent = {
-            if (note.flagUntil > 0) Text(
-                humanDeadline(note.flagUntil),
-                style = MaterialTheme.typography.labelMedium,
-                color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.extraLarge)
-            .clickable { onOpen(note.id) }
-            .drawBehind { drawRect(accent ?: Color.Transparent, size = Size(4.dp.toPx(), size.height)) },
+        leadingContent = if (accent != null) { { Box(Modifier.width(4.dp).height(40.dp).background(accent, MaterialTheme.shapes.small)) } } else null,
+        supportingContent = if (note.body.isNotBlank()) { { Icon(Icons.Default.Notes, "Has more text", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) } } else null,
+        trailingContent = if (note.flagUntil > 0) { { Text(humanDeadline(note.flagUntil), style = MaterialTheme.typography.labelMedium, color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant) } } else null,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().clickable { onOpen(note.id) },
     )
 }
 
@@ -483,22 +474,48 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                 .padding(bottom = 16.dp),
             expanded = true,
             floatingActionButton = {
-                FloatingActionButton({ flagMenu = true }) {
-                    Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer)
+                Box {
+                    FloatingActionButton({ flagMenu = true }) {
+                        Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    DropdownMenu(flagMenu, { flagMenu = false }) {
+                        DropdownMenuItem(
+                            { Text("Flag today") },
+                            leadingIcon = { Icon(Icons.Default.Today, null) },
+                            onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().atTime(20, 0)) },
+                        )
+                        DropdownMenuItem(
+                            { Text("Flag tomorrow") },
+                            leadingIcon = { Icon(Icons.Default.WbSunny, null) },
+                            onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusDays(1).atTime(9, 0)) },
+                        )
+                        DropdownMenuItem(
+                            { Text("Flag next week") },
+                            leadingIcon = { Icon(Icons.Default.DateRange, null) },
+                            onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusWeeks(1).atTime(9, 0)) },
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            { Text("More options…") },
+                            leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = { flagMenu = false; onFlag(id) },
+                        )
+                    }
                 }
             },
         ) {
-            DropdownMenu(flagMenu, { flagMenu = false }) {
-                DropdownMenuItem({ Text("Flag today") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().atTime(20, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                DropdownMenuItem({ Text("Flag tomorrow") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                DropdownMenuItem({ Text("Flag next week") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusWeeks(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                DropdownMenuItem({ Text("More options…") }, { flagMenu = false; onFlag(id) })
-            }
             IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
+}
+
+/** Sets a flag to the given local date/time and schedules its expiry. */
+private fun setFlagFor(store: NoteStore, ctx: android.content.Context, id: String, at: java.time.LocalDateTime) {
+    val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    store.setFlag(id, true, ms)
+    NoteNotifier.scheduleExpiry(ctx, id, ms)
 }
 
