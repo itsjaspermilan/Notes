@@ -48,10 +48,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -64,12 +67,15 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,11 +85,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -119,6 +130,47 @@ fun NotesTheme(content: @Composable () -> Unit) {
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
 }
 
+/** Monospace used in the editor (typed text); lists stay in the system proportional font. */
+val EditorMono = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_medium, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Bold),
+)
+
+/** Asks until when a note should stay flagged. Presets + a custom time-of-day picker. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FlagDatePickerDialog(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+    val timePickerState = rememberTimePickerState(initialHour = 20, initialMinute = 0, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Flag until") },
+        text = {
+            Column {
+                listOf(
+                    "Later today (8 pm)" to LocalDate.now().atTime(20, 0),
+                    "Tonight (11 pm)" to LocalDate.now().atTime(23, 0),
+                    "Tomorrow morning (9 am)" to LocalDate.now().plusDays(1).atTime(9, 0),
+                    "Next week (Mon 9 am)" to LocalDate.now().plusDays(((8 - LocalDate.now().dayOfWeek.value) % 7).coerceAtLeast(1).toLong()).atTime(9, 0),
+                ).forEach { (label, dt) ->
+                    TextButton({ onPick(dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()) }) { Text(label) }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Custom time today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                TimePicker(timePickerState)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val dt = LocalDate.now().atTime(timePickerState.hour, timePickerState.minute)
+                onPick(dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+            }) { Text("Set") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
 @Composable
 fun NotesApp(store: NoteStore, pendingOpen: String? = null, onConsumed: () -> Unit = {}) {
     var openId by remember { mutableStateOf<String?>(null) }
@@ -126,15 +178,24 @@ fun NotesApp(store: NoteStore, pendingOpen: String? = null, onConsumed: () -> Un
         if (pendingOpen != null && store.get(pendingOpen) != null) openId = pendingOpen
         if (pendingOpen != null) onConsumed()
     }
+    LaunchedEffect(Unit) { store.expireFlags() }
     val context = LocalContext.current
     val permission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { }
+    var pickFlagFor by remember { mutableStateOf<String?>(null) }
     fun toggleFlag(id: String) {
         if (Build.VERSION.SDK_INT >= 33 && store.get(id)?.flagged != true &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        store.toggleFlag(id)
+        // Unflagging is immediate; flagging asks until when.
+        if (store.get(id)?.flagged == true) store.setFlag(id, false) else pickFlagFor = id
+    }
+    pickFlagFor?.let { id ->
+        FlagDatePickerDialog(
+            onPick = { untilMs -> store.setFlag(id, true, untilMs); pickFlagFor = null },
+            onDismiss = { pickFlagFor = null },
+        )
     }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -234,11 +295,11 @@ private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFl
             Column(Modifier.weight(1f)) {
                 Text(
                     note.title.ifBlank { note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() },
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (note.title.isNotBlank() && note.body.isNotBlank()) Text(
-                    note.body.replace('\n', ' '), Modifier.padding(top = 2.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    note.body.replace('\n', ' '), Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
             Icon(
@@ -287,8 +348,11 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
         )
         val onSurface = MaterialTheme.colorScheme.onSurface
-        val titleStyle = MaterialTheme.typography.headlineMedium.toSpanStyle().copy(fontWeight = FontWeight.Bold)
+        // Title gets a taller line so the body visually separates; mono fixes the caret to the glyph height.
+        val titleStyle = MaterialTheme.typography.headlineSmall.toSpanStyle()
+            .copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold)
         val primary = MaterialTheme.colorScheme.primary
+        val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = 26.sp, color = onSurface)
         val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.5f)) }
         val currentValue by rememberUpdatedState(value)
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -321,7 +385,7 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                                 toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
                             }
                         },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface, lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified),
+                    textStyle = bodyStyle,
                     cursorBrush = SolidColor(primary),
                     visualTransformation = transformation,
                     onTextLayout = { layout = it },
@@ -329,8 +393,8 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                     decorationBox = { inner ->
                         Box {
                             if (text.isEmpty()) Column {
-                                Text("Title", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = onSurface.copy(alpha = 0.35f))
-                                Text("Type your note here", Modifier.padding(top = 4.dp), color = onSurface.copy(alpha = 0.35f))
+                                Text("Title", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold, lineHeight = 40.sp), color = onSurface.copy(alpha = 0.35f))
+                                Text("Type your note here", Modifier.padding(top = 8.dp), color = onSurface.copy(alpha = 0.35f))
                             }
                             inner()
                         }
