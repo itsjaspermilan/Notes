@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.rememberUpdatedState
@@ -18,16 +19,24 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -36,6 +45,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +53,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -52,6 +68,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
@@ -213,26 +231,26 @@ fun NotesApp(store: NoteStore, pendingOpen: String? = null, onConsumed: () -> Un
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         val id = openId
-        if (id == null) NoteList(store, snackbar, onOpen = { openId = it }, onFlag = ::toggleFlag)
+        if (id == null) NoteList(store, snackbar, onOpen = { openId = it }, onFlag = ::toggleFlag, onDelete = ::delete)
         else Editor(store, id, onClose = { openId = null }, onFlag = ::toggleFlag, onDelete = { delete(it); openId = null })
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> Unit, onFlag: (String) -> Unit) {
+fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> Unit, onFlag: (String) -> Unit, onDelete: (Note) -> Unit) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     val q = query.trim()
     val shown = store.notes
         .filter { q.isEmpty() || it.title.contains(q, true) || it.body.contains(q, true) }
-        .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.edited })
+        .sortedWith(compareByDescending<Note> { it.edited })
     // Flagged with a future expiry shows under Upcoming; expired-or-not set flags stay in Flagged.
     val now = System.currentTimeMillis()
     val flagged = shown.filter { it.flagged && (it.flagUntil == 0L || it.flagUntil < now) }
     val upcoming = shown.filter { it.flagged && it.flagUntil >= now }
-    val pinned = shown.filter { it.pinned && !it.flagged }
-    val others = shown.filter { !it.pinned && !it.flagged }
+    val others = shown.filter { !it.flagged }
+    val groups = listOf("Flagged" to flagged, "Upcoming" to upcoming, "Others" to others).filter { it.second.isNotEmpty() }
     BackHandler(searching) { searching = false; query = "" }
 
     Scaffold(
@@ -270,13 +288,26 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("Flagged" to flagged, "Upcoming" to upcoming, "Starred" to pinned, "Others" to others).filter { it.second.isNotEmpty() }.let { groups ->
-                        groups.forEach { (label, notes) ->
+                    groups.forEach { (label, notes) ->
                             if (groups.size > 1) item(key = "label-$label") { SectionLabel(label, accent = label == "Flagged" || label == "Upcoming") }
-                            items(notes, key = { it.id }) { NoteRow(it, store, onOpen, onFlag, accentColor = if (label == "Flagged") MaterialTheme.colorScheme.error else if (label == "Upcoming") MaterialTheme.colorScheme.tertiary else null) }
+                            items(notes, key = { it.id }) { note ->
+                                val accent = if (label == "Flagged") MaterialTheme.colorScheme.error else if (label == "Upcoming") MaterialTheme.colorScheme.tertiary else null
+                                // Swipe right-to-left to delete; buttons stay for discoverability.
+                                val dismissState = androidx.compose.material3.rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { v ->
+                                        if (v == androidx.compose.material3.SwipeToDismissBoxValue.EndToStart) {
+                                            onDelete(store.get(note.id) ?: note); true
+                                        } else false
+                                    },
+                                )
+                                androidx.compose.material3.SwipeToDismissBox(dismissState, backgroundContent = { 
+                                    Box(Modifier.fillMaxSize().padding(horizontal = 4.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
+                                        Icon(Icons.Default.Delete, null, Modifier.padding(end = 24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                                    }
+                                }) { NoteRow(note, onOpen, accent) }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -303,45 +334,90 @@ private fun SectionLabel(text: String, accent: Boolean = false) =
         color = if (accent) MaterialTheme.colorScheme.let { if (text == "Upcoming") it.tertiary else it.error } else MaterialTheme.colorScheme.primary,
     )
 
-@OptIn(ExperimentalFoundationApi::class)
+/** Coloured left stripe + neutral card. Stripe/section share an accent: error for Flagged, tertiary for Upcoming. */
 @Composable
-private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFlag: (String) -> Unit, accentColor: Color? = null) {
-    val off = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    Card(
-        Modifier.fillMaxWidth().clickable { onOpen(note.id) },
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = when {
-            accentColor == MaterialTheme.colorScheme.error -> MaterialTheme.colorScheme.errorContainer
-            accentColor != null -> MaterialTheme.colorScheme.tertiaryContainer
-            note.pinned -> MaterialTheme.colorScheme.secondaryContainer
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-        }),
+private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 64.dp).clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onOpen(note.id)},
     ) {
-        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    note.title.ifBlank { note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() },
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (note.title.isNotBlank() && note.body.isNotBlank()) Text(
-                    note.body.replace('\n', ' '), Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                if (note.flagUntil > 0) Text(
-                    humanDeadline(note.flagUntil), Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = accentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                Icons.Default.Notifications, if (note.flagged) "Unflag" else "Flag",
-                Modifier.padding(start = 8.dp).size(24.dp).combinedClickable(onClick = { onFlag(note.id) }),
-                tint = if (note.flagged) MaterialTheme.colorScheme.primary else off,
+        Box(Modifier.width(6.dp).fillMaxHeight().background(accent ?: MaterialTheme.colorScheme.surfaceContainerHighest))
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+            Text(
+                note.title.ifBlank { note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() },
+                style = MaterialTheme.typography.titleLarge,
+                color = accent ?: MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Icon(
-                Icons.Default.Star, if (note.pinned) "Unstar" else "Star",
-                Modifier.padding(start = 12.dp).size(24.dp).combinedClickable(onClick = { store.togglePin(note.id) }),
-                tint = if (note.pinned) MaterialTheme.colorScheme.primary else off,
+            if (note.body.isNotBlank()) Icon(
+                Icons.Default.Notes, "Has more text",
+                Modifier.padding(top = 4.dp).size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (note.flagUntil > 0) Text(
+                humanDeadline(note.flagUntil), Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Scrolling text field filling the editor; fills min height so a short note doesn't shrink. */
+@Composable
+private fun EditorField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    focus: androidx.compose.ui.focus.FocusRequester,
+    bodyStyle: TextStyle,
+    transformation: VisualTransformation,
+    layoutHolder: () -> TextLayoutResult?,
+    empty: Boolean,
+    onToggleCheckbox: (Int) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val minH = maxHeight
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            BasicTextField(
+                value, onValueChange,
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minH)
+                    .focusRequester(focus)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .pointerInput(Unit) {
+                        // Tapping a checkbox marker toggles it instead of moving the cursor.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val l = layoutHolder() ?: return@awaitEachGesture
+                            val t = value.text
+                            val offset = l.getOffsetForPosition(down.position).coerceIn(0, t.length)
+                            val lineStart = t.lastIndexOf('\n', offset - 1) + 1
+                            if (lineStart == 0 || lineStart >= t.length || (t[lineStart] != CHECK_OFF && t[lineStart] != CHECK_ON)) return@awaitEachGesture
+                            val box = l.getBoundingBox(lineStart)
+                            val row = l.getLineForOffset(lineStart)
+                            if (down.position.x > box.right + 28.dp.toPx() || down.position.y < l.getLineTop(row) || down.position.y > l.getLineBottom(row)) return@awaitEachGesture
+                            down.consume()
+                            val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                            up.consume()
+                            onToggleCheckbox(lineStart)
+                        }
+                    },
+                textStyle = bodyStyle,
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                visualTransformation = transformation,
+                onTextLayout = { /* read via layoutHolder */ },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
+                decorationBox = { inner ->
+                    Box {
+                        if (empty) Column {
+                            Text("Title", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold, lineHeight = MaterialTheme.typography.headlineSmall.fontSize * 1.6), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                            Text("Type your note here", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                        }
+                        inner()
+                    }
+                },
             )
         }
     }
@@ -366,99 +442,56 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     LaunchedEffect(text) { delay(500); save() }
     BackHandler { save(); onClose() }
 
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val titleStyle = MaterialTheme.typography.headlineSmall.toSpanStyle()
+        .copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold)
+    val primary = MaterialTheme.colorScheme.primary
+    // Line height derives from the (font-scale-aware) font size so large-text users never clip glyphs.
+    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = MaterialTheme.typography.bodyLarge.fontSize * 1.6, color = onSurface)
+    val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.62f)) }
+    val currentValue by rememberUpdatedState(value)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val layoutHolder = { layout }
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Text(
-                    title.ifBlank { "New note" },
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val clear = TextFieldDefaults.colors(
-            focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-        )
-        val onSurface = MaterialTheme.colorScheme.onSurface
-        // Title gets a taller line so the body visually separates; mono fixes the caret to the glyph height.
-        val titleStyle = MaterialTheme.typography.headlineSmall.toSpanStyle()
-            .copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold)
-        val primary = MaterialTheme.colorScheme.primary
-        // Line height derives from the (font-scale-aware) font size so large-text users never clip glyphs.
-        val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = MaterialTheme.typography.bodyLarge.fontSize * 1.6, color = onSurface)
-        // Body text kept full onSurface; only markers get muted (≥ 60% alpha ≈ 3:1 contrast).
-        val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.62f)) }
-        val currentValue by rememberUpdatedState(value)
-        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val minHeight = maxHeight
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                BasicTextField(
-                    value, { value = applyListRules(value, it) },
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = minHeight)
-                        .focusRequester(focus)
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                        .pointerInput(Unit) {
-                            // Tapping a checkbox marker toggles it instead of moving the cursor.
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                val l = layout ?: return@awaitEachGesture
-                                val t = currentValue.text
-                                val offset = l.getOffsetForPosition(down.position).coerceIn(0, t.length)
-                                val lineStart = t.lastIndexOf('\n', offset - 1) + 1
-                                if (lineStart == 0 || lineStart >= t.length || (t[lineStart] != CHECK_OFF && t[lineStart] != CHECK_ON)) return@awaitEachGesture
-                                val box = l.getBoundingBox(lineStart)
-                                val row = l.getLineForOffset(lineStart)
-                                // Generous target: the marker plus some space after it, across the full line height.
-                                if (down.position.x > box.right + 28.dp.toPx() || down.position.y < l.getLineTop(row) || down.position.y > l.getLineBottom(row)) return@awaitEachGesture
-                                down.consume()
-                                val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
-                                up.consume()
-                                toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
-                            }
-                        },
-                    textStyle = bodyStyle,
-                    cursorBrush = SolidColor(primary),
-                    visualTransformation = transformation,
-                    onTextLayout = { layout = it },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
-                    decorationBox = { inner ->
-                        Box {
-                            if (text.isEmpty()) Column {
-                                Text("Title", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold, lineHeight = MaterialTheme.typography.headlineSmall.fontSize * 1.6), color = onSurface.copy(alpha = 0.55f))
-                                Text("Type your note here", Modifier.padding(top = 8.dp), color = onSurface.copy(alpha = 0.55f))
-                            }
-                            inner()
-                        }
-                    },
-                )
-            }
+            IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            EditorField(value, { value = applyListRules(value, it) }, focus, bodyStyle, transformation, layoutHolder, text.isEmpty(), onToggleCheckbox = { lineStart ->
+                toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
+            })
         }
-    }
-    // Floating toolbar riding above the keyboard: quick actions out of the top row.
-    HorizontalFloatingToolbar(
-        expanded = true,
-        modifier = Modifier
-            .align(androidx.compose.ui.Alignment.BottomCenter)
-            .padding(bottom = 16.dp),
-            floatingActionButton = {
-                SmallFloatingActionButton(onClick = { save(); onFlag(id) }) {
-                    Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        // M3 toolbar docked above the keyboard: formatting actions left, flag-in-a-FAB right.
+        val ctx = LocalContext.current
+        var flagMenu by remember { mutableStateOf(false) }
+        fun line(prefix: String) {
+            // Insert the marker at the start of the current line, after existing list markers.
+            val off = value.selection.start
+            val lineStart = text.lastIndexOf('\n', off - 1) + 1
+            value = value.copy(text = text.replaceRange(lineStart, lineStart, prefix), TextRange(off + prefix.length))
+            save()
+        }
+        androidx.compose.material3.BottomAppBar(
+            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        floatingActionButton = {
+            Box {
+                FloatingActionButton({ flagMenu = true }) {
+                    Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer)
                 }
+                DropdownMenu(flagMenu, { flagMenu = false }) {
+                    DropdownMenuItem({ Text("Flag today") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().atTime(20, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                    DropdownMenuItem({ Text("Flag tomorrow") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                    DropdownMenuItem({ Text("Flag next week") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusWeeks(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                    DropdownMenuItem({ Text("More options…") }, { flagMenu = false; onFlag(id) })
+                }
+            }
+        },
+        actions = {
+            IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             },
-        ) {
-            IconButton({ save(); store.togglePin(id) }) {
-                Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) {
-                Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        )
     }
 }
 

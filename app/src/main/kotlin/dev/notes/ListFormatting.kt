@@ -16,8 +16,10 @@ import androidx.compose.ui.unit.sp
 const val BULLET = '•'
 const val CHECK_OFF = '☐'
 const val CHECK_ON = '☑'
+const val SUBTITLE_MARKER = '≡'
+const val SUBTITLE_PREFIX = "$SUBTITLE_MARKER "
 
-private fun isMarker(c: Char) = c == BULLET || c == CHECK_OFF || c == CHECK_ON
+private fun isMarker(c: Char) = c == BULLET || c == CHECK_OFF || c == CHECK_ON || c == SUBTITLE_MARKER
 
 /** True if the paragraph starting at [lineStart] begins with a list marker followed by a space. */
 private fun hasMarker(text: String, lineStart: Int) =
@@ -84,10 +86,15 @@ fun noteTransformation(titleStyle: SpanStyle, markerColor: Color, doneColor: Col
         while (start in 1..text.length) {
             val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
             if (hasMarker(text, start)) {
-                val big = if (text[start] == BULLET) SpanStyle() else SpanStyle(fontSize = 32.sp)
-                addStyle(SpanStyle(color = markerColor, fontWeight = FontWeight.Bold).merge(big), start, start + 1)
-                if (text[start] != BULLET) addStyle(SpanStyle(baselineShift = BaselineShift(TEXT_RAISE)), start + 1, end)
-                if (text[start] == CHECK_ON) addStyle(SpanStyle(color = doneColor, textDecoration = TextDecoration.LineThrough), start + 2, end)
+                when (text[start]) {
+                    BULLET -> addStyle(SpanStyle(color = markerColor, fontWeight = FontWeight.Bold), start, start + 1)
+                    SUBTITLE_MARKER -> addStyle(SpanStyle(fontWeight = FontWeight.Medium, fontSize = titleStyle.fontSize?.times(0.7f) ?: titleStyle.fontSize), start + 2, end)
+                    else -> {
+                        addStyle(SpanStyle(color = markerColor, fontWeight = FontWeight.Bold, fontSize = 32.sp), start, start + 1)
+                        addStyle(SpanStyle(baselineShift = BaselineShift(TEXT_RAISE)), start + 1, end)
+                        if (text[start] == CHECK_ON) addStyle(SpanStyle(color = doneColor, textDecoration = TextDecoration.LineThrough), start + 2, end)
+                    }
+                }
             }
             start = end + 1
         }
