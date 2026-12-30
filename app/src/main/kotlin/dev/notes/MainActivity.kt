@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
@@ -54,8 +55,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
@@ -224,7 +227,10 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
     val shown = store.notes
         .filter { q.isEmpty() || it.title.contains(q, true) || it.body.contains(q, true) }
         .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.edited })
-    val flagged = shown.filter { it.flagged }
+    // Flagged with a future expiry shows under Upcoming; expired-or-not set flags stay in Flagged.
+    val now = System.currentTimeMillis()
+    val flagged = shown.filter { it.flagged && (it.flagUntil == 0L || it.flagUntil < now) }
+    val upcoming = shown.filter { it.flagged && it.flagUntil >= now }
     val pinned = shown.filter { it.pinned && !it.flagged }
     val others = shown.filter { !it.pinned && !it.flagged }
     BackHandler(searching) { searching = false; query = "" }
@@ -264,10 +270,10 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("Flagged" to flagged, "Starred" to pinned, "Others" to others).filter { it.second.isNotEmpty() }.let { groups ->
+                    listOf("Flagged" to flagged, "Upcoming" to upcoming, "Starred" to pinned, "Others" to others).filter { it.second.isNotEmpty() }.let { groups ->
                         groups.forEach { (label, notes) ->
-                            if (groups.size > 1) item(key = "label-$label") { SectionLabel(label) }
-                            items(notes, key = { it.id }) { NoteRow(it, store, onOpen, onFlag) }
+                            if (groups.size > 1) item(key = "label-$label") { SectionLabel(label, accent = label == "Flagged" || label == "Upcoming") }
+                            items(notes, key = { it.id }) { NoteRow(it, store, onOpen, onFlag, accentColor = if (label == "Flagged") MaterialTheme.colorScheme.error else if (label == "Upcoming") MaterialTheme.colorScheme.tertiary else null) }
                         }
                     }
                 }
@@ -276,19 +282,39 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
     }
 }
 
+/** "until 3 h (Thu 20:00)"-style short deadline text. */
+private fun humanDeadline(atMs: Long): String {
+    val until = java.time.Instant.ofEpochMilli(atMs).atZone(java.time.ZoneId.systemDefault())
+    val mins = java.time.Duration.between(java.time.ZonedDateTime.now(), until).toMinutes()
+    val time = until.format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm"))
+    return when {
+        mins < 60 -> "until ${mins.coerceAtLeast(1)} min"
+        mins < 24 * 60 -> "until ${mins / 60} h ($time)"
+        else -> "until ${(mins / (24 * 60))} d ($time)"
+    }
+}
+
 @Composable
-private fun SectionLabel(text: String) =
-    Text(text, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+private fun SectionLabel(text: String, accent: Boolean = false) =
+    Text(
+        text,
+        Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = if (accent) MaterialTheme.colorScheme.let { if (text == "Upcoming") it.tertiary else it.error } else MaterialTheme.colorScheme.primary,
+    )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFlag: (String) -> Unit) {
+private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFlag: (String) -> Unit, accentColor: Color? = null) {
     val off = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
     Card(
         Modifier.fillMaxWidth().clickable { onOpen(note.id) },
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.let {
-            if (note.flagged) it.primaryContainer else if (note.pinned) it.secondaryContainer else it.surfaceContainerHigh
+        colors = CardDefaults.cardColors(containerColor = when {
+            accentColor == MaterialTheme.colorScheme.error -> MaterialTheme.colorScheme.errorContainer
+            accentColor != null -> MaterialTheme.colorScheme.tertiaryContainer
+            note.pinned -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
         }),
     ) {
         Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -300,6 +326,11 @@ private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFl
                 if (note.title.isNotBlank() && note.body.isNotBlank()) Text(
                     note.body.replace('\n', ' '), Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                if (note.flagUntil > 0) Text(
+                    humanDeadline(note.flagUntil), Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Icon(
@@ -335,15 +366,19 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     LaunchedEffect(text) { delay(500); save() }
     BackHandler { save(); onClose() }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Box(Modifier.weight(1f))
-            IconButton({ save(); onFlag(id) }) { Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }
-            IconButton({ save(); store.togglePin(id) }) { Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) }
-            IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete") }
-        }
-        val clear = TextFieldDefaults.colors(
+    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                Text(
+                    title.ifBlank { "New note" },
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val clear = TextFieldDefaults.colors(
             focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
             focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
         )
@@ -400,6 +435,26 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                         }
                     },
                 )
+            }
+        }
+    }
+    // Floating toolbar riding above the keyboard: quick actions out of the top row.
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = Modifier
+            .align(androidx.compose.ui.Alignment.BottomCenter)
+            .padding(bottom = 16.dp),
+            floatingActionButton = {
+                SmallFloatingActionButton(onClick = { save(); onFlag(id) }) {
+                    Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                }
+            },
+        ) {
+            IconButton({ save(); store.togglePin(id) }) {
+                Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            }
+            IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) {
+                Icon(Icons.Default.Delete, "Delete")
             }
         }
     }
