@@ -453,7 +453,11 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     val title = text.substringBefore('\n')
     val body = if ('\n' in text) text.substringAfter('\n') else ""
     val pinned = store.get(id)?.pinned ?: false
-    val flagged = store.get(id)?.flagged ?: false
+    val note = remember(id) { store.get(id) }
+    val saved = store.notes.firstOrNull { it.id == id } ?: note
+    val flagged = saved?.flagged == true
+    val flagUntil = saved?.flagUntil ?: 0L
+    val accent = if (!flagged) null else if (flagUntil > System.currentTimeMillis()) MaterialTheme.colorScheme.tertiary else FlagAccent
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { if (existing == null) focus.requestFocus() }
 
@@ -463,6 +467,7 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     BackHandler { save(); onClose() }
 
     val onSurface = MaterialTheme.colorScheme.onSurface
+    val ctx = LocalContext.current
     val titleStyle = MaterialTheme.typography.headlineSmall.toSpanStyle()
         .copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold)
     val primary = MaterialTheme.colorScheme.primary
@@ -475,12 +480,27 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
             IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            if (flagUntil > 0L) {
+                // Flag status banner: shows the flag is set and lets the user clear it.
+                Row(
+                    Modifier.padding(start = 24.dp, end = 12.dp).fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Flag, null, Modifier.size(18.dp), tint = accent ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "Flagged · ${humanDeadline(flagUntil)}",
+                        Modifier.weight(1f).padding(start = 8.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton({ clearFlag(store, ctx, id) }) { Text("Clear flag") }
+                }
+            }
             EditorField(value, { value = applyListRules(value, it) }, focus, bodyStyle, transformation, layoutHolder, text.isEmpty(), onToggleCheckbox = { lineStart ->
                 toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
             })
         }
         // M3 toolbar docked above the keyboard: formatting actions left, flag-in-a-FAB right.
-        val ctx = LocalContext.current
         var flagMenu by remember { mutableStateOf(false) }
         fun line(prefix: String) {
             // Insert the marker at the start of the current line, after existing list markers.
@@ -496,6 +516,7 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             content = {
                 HorizontalFloatingToolbar(
                     expanded = true,
+                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 28.dp),
                     floatingActionButton = {},
                 ) {
                     IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -507,25 +528,31 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                     expanded = flagMenu,
                     button = {
                         ToggleFloatingActionButton(checked = flagMenu, onCheckedChange = { flagMenu = it }) {
-                            Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag")
+                            Icon(
+                                if (flagMenu) Icons.Default.Close else Icons.Default.Flag,
+                                if (flagMenu) "Close flag menu" else if (flagged) "Flag set" else "Flag",
+                                tint = if (flagMenu) MaterialTheme.colorScheme.onPrimary else accent ?: MaterialTheme.colorScheme.primary,
+                            )
                         }
                     },
                 ) {
                     FloatingActionButtonMenuItem(
-                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().atTime(20, 0)) },
-                        icon = { Icon(Icons.Default.Today, null) },
-                        text = { Text("Flag today") },
+                        onClick = { flagMenu = false; if (flagged) clearFlag(store, ctx, id) else setFlagFor(store, ctx, id, LocalDate.now().atTime(20, 0)) },
+                        icon = { Icon(if (flagged) Icons.Default.Flag else Icons.Default.Today, null) },
+                        text = { Text(if (flagged) "Clear flag" else "Flag today") },
                     )
-                    FloatingActionButtonMenuItem(
-                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusDays(1).atTime(9, 0)) },
-                        icon = { Icon(Icons.Default.WbSunny, null) },
-                        text = { Text("Flag tomorrow") },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusWeeks(1).atTime(9, 0)) },
-                        icon = { Icon(Icons.Default.DateRange, null) },
-                        text = { Text("Flag next week") },
-                    )
+                    if (!flagged) {
+                        FloatingActionButtonMenuItem(
+                            onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusDays(1).atTime(9, 0)) },
+                            icon = { Icon(Icons.Default.WbSunny, null) },
+                            text = { Text("Flag tomorrow") },
+                        )
+                        FloatingActionButtonMenuItem(
+                            onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusWeeks(1).atTime(9, 0)) },
+                            icon = { Icon(Icons.Default.DateRange, null) },
+                            text = { Text("Flag next week") },
+                        )
+                    }
                     FloatingActionButtonMenuItem(
                         onClick = { flagMenu = false; onFlag(id) },
                         icon = { Icon(Icons.Default.Edit, null) },
@@ -539,9 +566,20 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             val width = constraints.maxWidth
             val height = maxOf(toolbar.height, menu.height)
             layout(width, height) {
-                toolbar.place((width - toolbar.width) / 2, height - toolbar.height)
-                // Right-align the FAB menu with the toolbar's right edge so the expanded labels stay on screen.
-                menu.place((width + toolbar.width) / 2 - menu.width, height - menu.height)
+                // toolbars width includes the right-hand FAB slot; bias right a touch so the
+                // visible pill + FAB bar sits dead centre.
+                val toolbarLeft = (width - toolbar.width) / 2 + 6.dp.roundToPx()
+                val toolbarY = height - toolbar.height
+                toolbar.place(toolbarLeft, toolbarY)
+                // FAB sits in the toolbar's own 56dp FAB slot at its end, vertically centred on the
+                // pill; the menu box (items above the button) is shifted to match it.
+                val slot = 56.dp.roundToPx()
+                val slotLeft = toolbarLeft + toolbar.width - slot
+                val fabY = toolbarY + (toolbar.height - slot) / 2
+                // The FAB menu box adds a small padding around its button; compensate so the button
+                // lands on the toolbar's vertical centre.
+                val menuPad = 17.5.dp.roundToPx()
+                menu.place(slotLeft - (menu.width - slot), fabY + slot + menuPad - menu.height)
             }
         }
     }
@@ -552,5 +590,11 @@ private fun setFlagFor(store: NoteStore, ctx: android.content.Context, id: Strin
     val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     store.setFlag(id, true, ms)
     NoteNotifier.scheduleExpiry(ctx, id, ms)
+}
+
+/** Clears the flag and cancels its expiry reminder. */
+private fun clearFlag(store: NoteStore, ctx: android.content.Context, id: String) {
+    store.setFlag(id, false, 0L)
+    NoteNotifier.scheduleExpiry(ctx, id, 0L)
 }
 
