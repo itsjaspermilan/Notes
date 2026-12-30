@@ -306,7 +306,7 @@ private fun SectionLabel(text: String, accent: Boolean = false) =
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteRow(note: Note, store: NoteStore, onOpen: (String) -> Unit, onFlag: (String) -> Unit, accentColor: Color? = null) {
-    val off = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+    val off = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     Card(
         Modifier.fillMaxWidth().clickable { onOpen(note.id) },
         shape = MaterialTheme.shapes.extraLarge,
@@ -387,8 +387,10 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
         val titleStyle = MaterialTheme.typography.headlineSmall.toSpanStyle()
             .copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold)
         val primary = MaterialTheme.colorScheme.primary
-        val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = 26.sp, color = onSurface)
-        val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.5f)) }
+        // Line height derives from the (font-scale-aware) font size so large-text users never clip glyphs.
+        val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = MaterialTheme.typography.bodyLarge.fontSize * 1.6, color = onSurface)
+        // Body text kept full onSurface; only markers get muted (≥ 60% alpha ≈ 3:1 contrast).
+        val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.62f)) }
         val currentValue by rememberUpdatedState(value)
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -428,8 +430,8 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                     decorationBox = { inner ->
                         Box {
                             if (text.isEmpty()) Column {
-                                Text("Title", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold, lineHeight = 40.sp), color = onSurface.copy(alpha = 0.35f))
-                                Text("Type your note here", Modifier.padding(top = 8.dp), color = onSurface.copy(alpha = 0.35f))
+                                Text("Title", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = EditorMono, fontWeight = FontWeight.SemiBold, lineHeight = MaterialTheme.typography.headlineSmall.fontSize * 1.6), color = onSurface.copy(alpha = 0.55f))
+                                Text("Type your note here", Modifier.padding(top = 8.dp), color = onSurface.copy(alpha = 0.55f))
                             }
                             inner()
                         }
@@ -446,15 +448,15 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             .padding(bottom = 16.dp),
             floatingActionButton = {
                 SmallFloatingActionButton(onClick = { save(); onFlag(id) }) {
-                    Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    Icon(Icons.Default.Notifications, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
         ) {
             IconButton({ save(); store.togglePin(id) }) {
-                Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.Default.Star, if (pinned) "Unstar" else "Star", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) {
-                Icon(Icons.Default.Delete, "Delete")
+                Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
