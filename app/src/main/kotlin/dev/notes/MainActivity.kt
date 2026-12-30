@@ -48,7 +48,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,6 +125,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -299,12 +300,12 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     groups.forEach { (label, notes) ->
-                            if (groups.size > 1) item(key = "label-$label") { SectionLabel(label, accent = label == "Flagged" || label == "Upcoming") }
-                            itemsIndexed(notes, key = { _, it -> it.id }) { index, note ->
+                            if (groups.size > 1) item(key = "label-$label") { SectionLabel(label) }
+                            items(notes, key = { it.id }) { note ->
                                 val accent = if (label == "Flagged") MaterialTheme.colorScheme.error else if (label == "Upcoming") MaterialTheme.colorScheme.tertiary else null
                                 // Swipe right-to-left to delete; buttons stay for discoverability.
                                 val dismissState = androidx.compose.material3.rememberSwipeToDismissBoxState(
@@ -314,11 +315,15 @@ fun NoteList(store: NoteStore, snackbar: SnackbarHostState, onOpen: (String) -> 
                                         } else false
                                     },
                                 )
-                                androidx.compose.material3.SwipeToDismissBox(dismissState, backgroundContent = { 
-                                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
-                                        Icon(Icons.Default.Delete, null, Modifier.padding(end = 24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-                                    }
-                                }) { NoteRow(note, onOpen, accent, index, notes.size) }
+                                androidx.compose.material3.SwipeToDismissBox(
+                                    dismissState,
+                                    backgroundContent = {
+                                        Box(Modifier.fillMaxSize().padding(horizontal = 4.dp).clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
+                                            Icon(Icons.Default.Delete, null, Modifier.padding(end = 24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                                        }
+                                    },
+                                    modifier = Modifier.clip(MaterialTheme.shapes.medium),
+                                ) { NoteRow(note, onOpen, accent) }
                             }
                         }
                     }
@@ -339,23 +344,28 @@ private fun humanDeadline(atMs: Long): String {
     }
 }
 
+/** Calm amber used for active/flagged notes (not error red). */
+private val FlagAccent = Color(0xFFF2C14E)
+
 @Composable
-private fun SectionLabel(text: String, accent: Boolean = false) =
+private fun SectionLabel(text: String) =
     Text(
         text,
-        Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+        Modifier.padding(start = 24.dp, top = 8.dp, bottom = 2.dp),
         style = MaterialTheme.typography.labelLarge,
-        color = if (accent) MaterialTheme.colorScheme.let { if (text == "Upcoming") it.tertiary else it.error } else MaterialTheme.colorScheme.primary,
+        color = when (text) {
+            "Flagged" -> FlagAccent
+            "Upcoming" -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.primary
+        },
     )
 
-/** Expressive segmented list row; the coloured stripe is the leading content. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** M3 list row; the coloured stripe is the leading content. */
 @Composable
-private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?, index: Int, count: Int) {
-    SegmentedListItem(
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.segmentedColors().copy(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?) {
+    ListItem(
         onClick = { onOpen(note.id) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         leadingContent = if (accent != null) {
             { Box(Modifier.width(4.dp).height(40.dp).background(accent, MaterialTheme.shapes.small)) }
         } else null,
@@ -479,49 +489,59 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             value = value.copy(text = text.replaceRange(lineStart, lineStart, prefix), TextRange(off + prefix.length))
             save()
         }
-        // M3 floating toolbar (actions) with a FAB beside it whose menu expands upward (M3 FAB menu).
-        Row(
-            Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 16.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.Bottom,
-        ) {
-            HorizontalFloatingToolbar(
-                expanded = true,
-                floatingActionButton = {},
-            ) {
-                IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            Spacer(Modifier.width(8.dp))
-            FloatingActionButtonMenu(
-                expanded = flagMenu,
-                button = {
-                    ToggleFloatingActionButton(checked = flagMenu, onCheckedChange = { flagMenu = it }) {
-                        Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag")
-                    }
-                },
-            ) {
-                FloatingActionButtonMenuItem(
-                    onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().atTime(20, 0)) },
-                    icon = { Icon(Icons.Default.Today, null) },
-                    text = { Text("Flag today") },
-                )
-                FloatingActionButtonMenuItem(
-                    onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusDays(1).atTime(9, 0)) },
-                    icon = { Icon(Icons.Default.WbSunny, null) },
-                    text = { Text("Flag tomorrow") },
-                )
-                FloatingActionButtonMenuItem(
-                    onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusWeeks(1).atTime(9, 0)) },
-                    icon = { Icon(Icons.Default.DateRange, null) },
-                    text = { Text("Flag next week") },
-                )
-                FloatingActionButtonMenuItem(
-                    onClick = { flagMenu = false; onFlag(id) },
-                    icon = { Icon(Icons.Default.Edit, null) },
-                    text = { Text("More options…") },
-                )
+        // M3 floating toolbar, centred; the FAB menu beside it expands upward (kept out of the
+        // toolbar's FAB slot, which clips the expanded menu).
+        Layout(
+            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 16.dp),
+            content = {
+                HorizontalFloatingToolbar(
+                    expanded = true,
+                    floatingActionButton = {},
+                ) {
+                    IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                FloatingActionButtonMenu(
+                    expanded = flagMenu,
+                    button = {
+                        ToggleFloatingActionButton(checked = flagMenu, onCheckedChange = { flagMenu = it }) {
+                            Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag")
+                        }
+                    },
+                ) {
+                    FloatingActionButtonMenuItem(
+                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().atTime(20, 0)) },
+                        icon = { Icon(Icons.Default.Today, null) },
+                        text = { Text("Flag today") },
+                    )
+                    FloatingActionButtonMenuItem(
+                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusDays(1).atTime(9, 0)) },
+                        icon = { Icon(Icons.Default.WbSunny, null) },
+                        text = { Text("Flag tomorrow") },
+                    )
+                    FloatingActionButtonMenuItem(
+                        onClick = { flagMenu = false; setFlagFor(store, ctx, id, LocalDate.now().plusWeeks(1).atTime(9, 0)) },
+                        icon = { Icon(Icons.Default.DateRange, null) },
+                        text = { Text("Flag next week") },
+                    )
+                    FloatingActionButtonMenuItem(
+                        onClick = { flagMenu = false; onFlag(id) },
+                        icon = { Icon(Icons.Default.Edit, null) },
+                        text = { Text("More options…") },
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val toolbar = measurables[0].measure(Constraints())
+            val menu = measurables[1].measure(androidx.compose.ui.unit.Constraints())
+            val width = constraints.maxWidth
+            val height = maxOf(toolbar.height, menu.height)
+            layout(width, height) {
+                toolbar.place((width - toolbar.width) / 2, height - toolbar.height)
+                // Right-align the FAB menu with the toolbar's right edge so the expanded labels stay on screen.
+                menu.place((width + toolbar.width) / 2 - menu.width, height - menu.height)
             }
         }
     }
