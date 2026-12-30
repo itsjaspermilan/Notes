@@ -113,7 +113,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +129,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
@@ -476,7 +479,18 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     val primary = MaterialTheme.colorScheme.primary
     // Line height derives from the (font-scale-aware) font size so large-text users never clip glyphs.
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = EditorMono, lineHeight = MaterialTheme.typography.bodyLarge.fontSize * 1.6, color = onSurface)
-    val transformation = remember(titleStyle, primary, onSurface) { noteTransformation(titleStyle, primary, onSurface.copy(alpha = 0.62f)) }
+    val cur = value.selection.start
+    // Line the cursor is on, for highlighting the matching toolbar action.
+    val cursorLineStart = text.lastIndexOf('\n', (cur - 1).coerceAtLeast(0)) + 1
+    // "≡ " starts a subtitle, a bullet or checkbox marker followed by a space is a list item.
+    val activeFormat = when {
+        cursorLineStart >= text.length -> null
+        text[cursorLineStart] == SUBTITLE_MARKER && cursorLineStart + 1 < text.length && text[cursorLineStart + 1] == ' ' -> SUBTITLE_MARKER
+        cursorLineStart + 1 < text.length && (text[cursorLineStart] == BULLET || text[cursorLineStart] == CHECK_OFF || text[cursorLineStart] == CHECK_ON) && text[cursorLineStart + 1] == ' ' -> text[cursorLineStart]
+        else -> null
+    }
+    val titleLineHeight = MaterialTheme.typography.headlineSmall.fontSize * 1.3
+    val transformation = remember(titleStyle, titleLineHeight, primary, onSurface) { noteTransformation(titleStyle, titleLineHeight, primary, onSurface.copy(alpha = 0.62f)) }
     val currentValue by rememberUpdatedState(value)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val layoutHolder = { layout }
@@ -524,9 +538,22 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                         }
                     },
                 ) {
-                    IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // Highlight the action matching the line the cursor is on (M3 toggle-button state).
+                    @Composable
+                    fun FormatButton(active: Boolean, onClick: () -> Unit, icon: ImageVector, label: String) {
+                        IconButton(
+                            onClick = onClick,
+                            colors = if (active) IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) else IconButtonDefaults.iconButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) { Icon(icon, label) }
+                    }
+                    FormatButton(activeFormat == SUBTITLE_MARKER, { line(SUBTITLE_PREFIX) }, Icons.Default.TextFields, "Subtitle")
+                    FormatButton(activeFormat == BULLET, { line("$BULLET ") }, Icons.Default.FormatListBulleted, "List")
+                    FormatButton(activeFormat == CHECK_OFF || activeFormat == CHECK_ON, { line("$CHECK_OFF ") }, Icons.Default.CheckBoxOutlineBlank, "Checkbox")
                     IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 FloatingActionButtonMenu(

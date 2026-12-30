@@ -1,6 +1,7 @@
 package dev.notes
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -11,6 +12,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 const val BULLET = '•'
@@ -76,12 +78,14 @@ fun toggleCheckboxAt(text: String, lineStart: Int): String? {
 
 private const val TEXT_RAISE = 0.3f
 
-fun noteTransformation(titleStyle: SpanStyle, markerColor: Color, doneColor: Color) = VisualTransformation { input ->
+fun noteTransformation(titleStyle: SpanStyle, titleLineHeight: TextUnit, markerColor: Color, doneColor: Color) = VisualTransformation { input ->
     val text = input.text
     val styled = buildAnnotatedString {
         append(input)
         val firstEnd = text.indexOf('\n').let { if (it < 0) text.length else it }
         addStyle(titleStyle, 0, firstEnd)
+        // The title is larger than body text, so it needs its own line height or it gets cramped.
+        addStyle(ParagraphStyle(lineHeight = titleLineHeight), 0, firstEnd)
         var start = firstEnd + 1
         while (start in 1..text.length) {
             val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
@@ -90,6 +94,7 @@ fun noteTransformation(titleStyle: SpanStyle, markerColor: Color, doneColor: Col
                     BULLET -> addStyle(SpanStyle(color = markerColor, fontWeight = FontWeight.Bold), start, start + 1)
                     SUBTITLE_MARKER -> addStyle(SpanStyle(fontWeight = FontWeight.Medium, fontSize = titleStyle.fontSize?.times(0.7f) ?: titleStyle.fontSize), start + 2, end)
                     else -> {
+                        // 32sp glyph; the fixed line height keeps it from stretching the line.
                         addStyle(SpanStyle(color = markerColor, fontWeight = FontWeight.Bold, fontSize = 32.sp), start, start + 1)
                         addStyle(SpanStyle(baselineShift = BaselineShift(TEXT_RAISE)), start + 1, end)
                         if (text[start] == CHECK_ON) addStyle(SpanStyle(color = doneColor, textDecoration = TextDecoration.LineThrough), start + 2, end)
