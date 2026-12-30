@@ -516,8 +516,7 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             content = {
                 HorizontalFloatingToolbar(
                     expanded = true,
-                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 28.dp),
-                    floatingActionButton = {},
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                 ) {
                     IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -566,20 +565,20 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             val width = constraints.maxWidth
             val height = maxOf(toolbar.height, menu.height)
             layout(width, height) {
-                // toolbars width includes the right-hand FAB slot; bias right a touch so the
-                // visible pill + FAB bar sits dead centre.
-                val toolbarLeft = (width - toolbar.width) / 2 + 6.dp.roundToPx()
+                // M3 style: the FAB is a separate pill to the right of the toolbar, 8dp clear.
+                // The toolbar has no FAB slot now, so its pill wraps the four actions; pill and
+                // FAB together are centred on the screen.
+                val gap = 16.dp.roundToPx()
+                val slot = 56.dp.roundToPx()
+                val toolbarLeft = ((width - (toolbar.width + gap + slot)) / 2).coerceAtLeast(0)
                 val toolbarY = height - toolbar.height
                 toolbar.place(toolbarLeft, toolbarY)
-                // FAB sits in the toolbar's own 56dp FAB slot at its end, vertically centred on the
-                // pill; the menu box (items above the button) is shifted to match it.
-                val slot = 56.dp.roundToPx()
-                val slotLeft = toolbarLeft + toolbar.width - slot
+                val fabX = toolbarLeft + toolbar.width + gap
                 val fabY = toolbarY + (toolbar.height - slot) / 2
-                // The FAB menu box adds a small padding around its button; compensate so the button
+                // The menu box adds padding around its button; compensate so the button pillar
                 // lands on the toolbar's vertical centre.
                 val menuPad = 17.5.dp.roundToPx()
-                menu.place(slotLeft - (menu.width - slot), fabY + slot + menuPad - menu.height)
+                menu.place(fabX - (menu.width - slot), fabY + slot + menuPad - menu.height)
             }
         }
     }
