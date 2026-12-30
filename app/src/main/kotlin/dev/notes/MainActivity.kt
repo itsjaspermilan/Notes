@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextRange
@@ -24,8 +25,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +82,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Scaffold
@@ -334,34 +339,37 @@ private fun SectionLabel(text: String, accent: Boolean = false) =
         color = if (accent) MaterialTheme.colorScheme.let { if (text == "Upcoming") it.tertiary else it.error } else MaterialTheme.colorScheme.primary,
     )
 
-/** Coloured left stripe + neutral card. Stripe/section share an accent: error for Flagged, tertiary for Upcoming. */
+/** M3 ListItem: headline (title), supporting icon for body text, trailing label for the flag deadline. */
 @Composable
 private fun NoteRow(note: Note, onOpen: (String) -> Unit, accent: Color?) {
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 64.dp).clip(MaterialTheme.shapes.extraLarge)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onOpen(note.id)},
-    ) {
-        Box(Modifier.width(6.dp).fillMaxHeight().background(accent ?: MaterialTheme.colorScheme.surfaceContainerHighest))
-        Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+    ListItem(
+        headlineContent = {
             Text(
                 note.title.ifBlank { note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() },
-                style = MaterialTheme.typography.titleLarge,
-                color = accent ?: MaterialTheme.colorScheme.onSurface,
+                color = accent ?: Color.Unspecified,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+        },
+        supportingContent = {
             if (note.body.isNotBlank()) Icon(
                 Icons.Default.Notes, "Has more text",
-                Modifier.padding(top = 4.dp).size(16.dp),
+                Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        },
+        trailingContent = {
             if (note.flagUntil > 0) Text(
-                humanDeadline(note.flagUntil), Modifier.padding(top = 4.dp),
+                humanDeadline(note.flagUntil),
                 style = MaterialTheme.typography.labelMedium,
                 color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.extraLarge)
+            .clickable { onOpen(note.id) }
+            .drawBehind { drawRect(accent ?: Color.Transparent, size = Size(4.dp.toPx(), size.height)) },
+    )
 }
 
 /** Scrolling text field filling the editor; fills min height so a short note doesn't shrink. */
@@ -469,29 +477,28 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             value = value.copy(text = text.replaceRange(lineStart, lineStart, prefix), TextRange(off + prefix.length))
             save()
         }
-        androidx.compose.material3.BottomAppBar(
-            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        floatingActionButton = {
-            Box {
+        HorizontalFloatingToolbar(
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.BottomCenter)
+                .padding(bottom = 16.dp),
+            expanded = true,
+            floatingActionButton = {
                 FloatingActionButton({ flagMenu = true }) {
                     Icon(Icons.Default.Flag, if (flagged) "Unflag" else "Flag", tint = if (flagged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer)
                 }
-                DropdownMenu(flagMenu, { flagMenu = false }) {
-                    DropdownMenuItem({ Text("Flag today") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().atTime(20, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                    DropdownMenuItem({ Text("Flag tomorrow") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                    DropdownMenuItem({ Text("Flag next week") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusWeeks(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
-                    DropdownMenuItem({ Text("More options…") }, { flagMenu = false; onFlag(id) })
-                }
+            },
+        ) {
+            DropdownMenu(flagMenu, { flagMenu = false }) {
+                DropdownMenuItem({ Text("Flag today") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().atTime(20, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                DropdownMenuItem({ Text("Flag tomorrow") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                DropdownMenuItem({ Text("Flag next week") }, { flagMenu = false; store.setFlag(id, true, LocalDate.now().plusWeeks(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()); NoteNotifier.scheduleExpiry(ctx, id, store.get(id)?.flagUntil ?: 0) })
+                DropdownMenuItem({ Text("More options…") }, { flagMenu = false; onFlag(id) })
             }
-        },
-        actions = {
             IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ line("$BULLET ") }) { Icon(Icons.Default.FormatListBulleted, "List", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton({ save(); onDelete(store.get(id) ?: Note(id = id, title = title, body = body)) }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            },
-        )
+        }
     }
 }
 
