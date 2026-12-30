@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
@@ -85,6 +86,7 @@ import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.ToggleFloatingActionButton
@@ -110,6 +112,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -480,22 +483,6 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
             IconButton({ save(); onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            if (flagUntil > 0L) {
-                // Flag status banner: shows the flag is set and lets the user clear it.
-                Row(
-                    Modifier.padding(start = 24.dp, end = 12.dp).fillMaxWidth(),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Flag, null, Modifier.size(18.dp), tint = accent ?: MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "Flagged · ${humanDeadline(flagUntil)}",
-                        Modifier.weight(1f).padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton({ clearFlag(store, ctx, id) }) { Text("Clear flag") }
-                }
-            }
             EditorField(value, { value = applyListRules(value, it) }, focus, bodyStyle, transformation, layoutHolder, text.isEmpty(), onToggleCheckbox = { lineStart ->
                 toggleCheckboxAt(currentValue.text, lineStart)?.let { value = currentValue.copy(text = it) }
             })
@@ -517,6 +504,7 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                 HorizontalFloatingToolbar(
                     expanded = true,
                     contentPadding = PaddingValues(horizontal = 20.dp),
+                    floatingActionButton = {},
                 ) {
                     IconButton({ line(SUBTITLE_PREFIX) }) { Icon(Icons.Default.TextFields, "Subtitle", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     IconButton({ line("$CHECK_OFF ") }) { Icon(Icons.Default.CheckBoxOutlineBlank, "Checkbox", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -526,12 +514,37 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
                 FloatingActionButtonMenu(
                     expanded = flagMenu,
                     button = {
-                        ToggleFloatingActionButton(checked = flagMenu, onCheckedChange = { flagMenu = it }) {
-                            Icon(
-                                if (flagMenu) Icons.Default.Close else Icons.Default.Flag,
-                                if (flagMenu) "Close flag menu" else if (flagged) "Flag set" else "Flag",
-                                tint = if (flagMenu) MaterialTheme.colorScheme.onPrimary else accent ?: MaterialTheme.colorScheme.primary,
-                            )
+                        val base = MaterialTheme.colorScheme.surfaceContainerHigh
+                        val open = MaterialTheme.colorScheme.primary
+                        val accentColor = accent ?: MaterialTheme.colorScheme.tertiary
+                        val onAccent = MaterialTheme.colorScheme.onTertiary
+                        val onOpen = MaterialTheme.colorScheme.onPrimary
+                        val onBase = MaterialTheme.colorScheme.primary
+                        ToggleFloatingActionButton(
+                            checked = flagMenu,
+                            onCheckedChange = { flagMenu = it },
+                            containerColor = { progress ->
+                                // Menu open: primary (the toggle's checked state), animating in.
+                                // Flagged: the note's accent. Otherwise the plain surface.
+                                when {
+                                    flagMenu -> lerp(base, open, progress)
+                                    flagged -> accentColor
+                                    else -> base
+                                }
+                            },
+                        ) {
+                            CompositionLocalProvider(
+                                LocalContentColor provides when {
+                                    flagMenu -> onOpen
+                                    flagged -> onAccent
+                                    else -> onBase
+                                },
+                            ) {
+                                Icon(
+                                    if (flagMenu) Icons.Default.Close else Icons.Default.Flag,
+                                    if (flagMenu) "Close flag menu" else if (flagged) "Flag set" else "Flag",
+                                )
+                            }
                         }
                     },
                 ) {
@@ -565,15 +578,16 @@ fun Editor(store: NoteStore, id: String, onClose: () -> Unit, onFlag: (String) -
             val width = constraints.maxWidth
             val height = maxOf(toolbar.height, menu.height)
             layout(width, height) {
-                // M3 style: the FAB is a separate pill to the right of the toolbar, 8dp clear.
-                // The toolbar has no FAB slot now, so its pill wraps the four actions; pill and
-                // FAB together are centred on the screen.
-                val gap = 16.dp.roundToPx()
+                // M3 spec (skill): the FAB lives in the toolbar's own FAB slot; the toolbar's
+                // width already includes the 8dp toolbar-to-FAB gap and the 56dp slot, and with a
+                // FAB in the slot its pill is 64dp tall (FloatingToolbarDefaults.containerSize).
+                // Place the FloatingActionButtonMenu box so its toggle lands in that slot,
+                // expanding upward.
                 val slot = 56.dp.roundToPx()
-                val toolbarLeft = ((width - (toolbar.width + gap + slot)) / 2).coerceAtLeast(0)
+                val toolbarLeft = ((width - toolbar.width) / 2).coerceAtLeast(0)
                 val toolbarY = height - toolbar.height
                 toolbar.place(toolbarLeft, toolbarY)
-                val fabX = toolbarLeft + toolbar.width + gap
+                val fabX = toolbarLeft + toolbar.width - slot
                 val fabY = toolbarY + (toolbar.height - slot) / 2
                 // The menu box adds padding around its button; compensate so the button pillar
                 // lands on the toolbar's vertical centre.
