@@ -7,11 +7,11 @@ A minimal, offline Android notes app built with Kotlin and Jetpack Compose.
 - Create, edit, and delete plain-text notes in a single field: the first line is the title, the rest is the body
 - Bulleted lists (type `- ` or `* `) and checklists (type `--`); tap a checkbox to tick it
 - Star notes to keep them near the top
-- Flag notes to post a notification (and a badge on the home screen) until dismissed
+- Flag notes now or schedule them for later; only active flags post a notification (and home-screen badge)
 - Search across note titles and bodies (case-insensitive)
 - Autosave while typing (500 ms debounce) and on leaving the editor
 - Undo for deletions via snackbar
-- List view grouped into Flagged, Starred, then Others, each sorted by most recently edited
+- List view grouped into Flagged, Upcoming, Starred, then Others; each group is sorted by most recently edited
 - Material 3 Expressive theme with dynamic color, light/dark following the system
 - Edge-to-edge UI
 
@@ -19,20 +19,20 @@ A minimal, offline Android notes app built with Kotlin and Jetpack Compose.
 
 - **Create:** tap the "+" button and start typing. The first line becomes the title; press Enter to write the body.
 - **Lists:** at the start of a line, `- ` or `* ` starts a bullet and `--` starts a checkbox. Enter continues the list; Enter on an empty item ends it. Tap a checkbox to tick or untick it.
-- **Edit:** tap a note card. Changes save automatically; Back or the arrow saves and returns to the list.
-- **Star:** tap the star on a note, or in the editor toolbar.
-- **Flag:** tap the bell on a note, or in the editor toolbar. A silent notification is posted for the note; tapping it opens the note, and dismissing it unflags the note.
+- **Edit:** tap a note row. Changes save automatically; Back or the arrow saves and returns to the list. On expanded windows, the list and editor appear side by side.
+- **Star:** tap the star on a note row, or in the editor app bar. Starred notes appear near the top of the list.
+- **Flag:** tap the flag action on a note row to flag/unflag, or use the editor’s flag FAB to flag now or schedule for tomorrow/next week. Pending flags appear under Upcoming without a notification; they notify only once active. Dismissing an active flag’s silent notification unflags it.
 - **Delete:** tap the trash icon in the editor. A snackbar offers "Undo".
 - **Search:** tap the magnifier in the header, type a query, and the list filters live. Close the search field or press Back to clear it.
 - **Empty notes:** a note with both title and body blank is discarded automatically.
 
 ## Data storage
 
-Notes are stored locally on the device as a JSON array in a private `SharedPreferences` file named `notes` (key `notes`). Each note holds an id, title, body, pinned (starred) and flagged flags, and last-edited timestamp. List markers are stored as plain characters (`•`, `☐`, `☑`). Starring or flagging alone does not change the edited time. Nothing is sent over the network, and `allowBackup` is disabled, so notes are not included in Android backups.
+Notes are stored locally on the device as a JSON array in a private `SharedPreferences` file named `notes` (key `notes`). Each note holds an id, title, body, pinned (starred) and flagged states, optional pending activation/expiry times, and last-edited timestamp. List markers are stored as plain characters (`•`, `☐`, `☑`). Starring or flagging alone does not change the edited time. Nothing is sent over the network, and `allowBackup` is disabled, so notes are not included in Android backups.
 
 ## Permissions
 
-`POST_NOTIFICATIONS`, requested the first time you flag a note, so flagged notes can be shown as notifications.
+`POST_NOTIFICATIONS` is requested when setting an active or scheduled flag. `RECEIVE_BOOT_COMPLETED` restores pending flag alarms after a reboot; exact alarms fall back to inexact scheduling if Android does not allow exact alarms.
 
 ## Build & install
 
